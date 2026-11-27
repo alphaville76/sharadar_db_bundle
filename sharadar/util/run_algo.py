@@ -24,6 +24,7 @@ except ImportError:
 import six
 from toolz import concatv
 from exchange_calendars import get_calendar
+from zipline.utils.calendar_utils import get_calendar as get_zipline_calendar
 
 from zipline.data.data_portal import DataPortal
 from sharadar.live.data_portal_live import DataPortalLive
@@ -69,6 +70,19 @@ class _RunAlgoError(click.ClickException, ValueError):
         return self.pyfunc_msg
 
 
+def daily_backtest_calendar(trading_calendar):
+    """Return a right-sided calendar for daily backtests.
+
+    Daily bars are stamped at the session close. A left-sided calendar does not
+    treat the close as a trading minute and maps it to the next session, so the
+    algorithm would see the next day's prices while splits and benchmark returns
+    stay on the current session.
+    """
+    if getattr(trading_calendar, 'side', 'right') == 'right':
+        return trading_calendar
+    return get_zipline_calendar(trading_calendar.name, start=trading_calendar.first_session)
+
+
 def _run(handle_data,
          initialize,
          before_trading_start,
@@ -104,6 +118,8 @@ def _run(handle_data,
 
     if trading_calendar is None:
         trading_calendar = get_calendar('XNYS', start=pd.Timestamp('1997-01-02 00:00:00'))
+    if not broker:
+        trading_calendar = daily_backtest_calendar(trading_calendar)
     log.info("Using trading calendar '%s' (from %s)." % (trading_calendar.name, trading_calendar.first_session.date()))
 
     bundle_data = load_sharadar_bundle(bundle)
@@ -223,9 +239,11 @@ def _run(handle_data,
             abs_state_file = os.path.abspath(state_filename)
             if not os.path.exists(abs_state_file):
                 log.info("No state file '%s': backtesting from %s to %s." % (abs_state_file, backtest_start.date(), backtest_end.date()))
+                backtest_calendar = daily_backtest_calendar(trading_calendar)
+                bundle_data.equity_daily_bar_reader.trading_calendar = backtest_calendar
                 backtest_data = DataPortal(
                     bundle_data.asset_finder,
-                    trading_calendar=trading_calendar,
+                    trading_calendar=backtest_calendar,
                     first_trading_day=first_trading_day,
                     equity_minute_reader=bundle_data.equity_minute_bar_reader,
                     equity_daily_reader=bundle_data.equity_daily_bar_reader,
@@ -233,7 +251,7 @@ def _run(handle_data,
                 )
                 backtest = create_algo_class(TradingAlgorithm, backtest_start, backtest_end, algofile, algotext, analyze, before_trading_start,
                           benchmark_returns, benchmark_sid, blotter, bundle_data, capital_base, backtest_data, 'daily',
-                          emission_rate, handle_data, initialize, metrics_set, namespace, trading_calendar)
+                          emission_rate, handle_data, initialize, metrics_set, namespace, backtest_calendar)
                 backtest.run()
                 store_context(state_filename, context=backtest)
             else:
@@ -253,6 +271,7 @@ def _run(handle_data,
                              if broker else TradingAlgorithm)
 
     DataPortalClass = (partial(DataPortalLive, broker) if broker else DataPortal)
+    bundle_data.equity_daily_bar_reader.trading_calendar = trading_calendar
     data = DataPortalClass(
         bundle_data.asset_finder,
         trading_calendar=trading_calendar,

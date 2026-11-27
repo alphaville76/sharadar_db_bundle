@@ -195,8 +195,9 @@ class SQLiteDailyBarReader(SessionBarReader):
     --------
     zipline.data.us_equity_pricing.BcolzDailyBarReader
     """
-    def __init__(self, filename=os.path.join(get_data_dir(), "prices.sqlite")):
+    def __init__(self, filename=os.path.join(get_data_dir(), "prices.sqlite"), trading_calendar=None):
         self._filename = filename
+        self._trading_calendar = trading_calendar
 
     def _query(self, sql):
         """Execute a SQL query and return all results.
@@ -392,11 +393,18 @@ class SQLiteDailyBarReader(SessionBarReader):
 
     @property
     def trading_calendar(self):
+        if getattr(self, '_trading_calendar', None) is not None:
+            return self._trading_calendar
         sql = 'SELECT "0" FROM properties WHERE key="calendar_name"'
         res = self._query(sql)
         if len(res) == 0:
             raise ValueError("No trading calendar defined.")
         return get_calendar(res[0][0], start=pd.Timestamp('1997-01-02 00:00:00'))
+
+    @trading_calendar.setter
+    def trading_calendar(self, calendar):
+        """Share the DataPortal calendar; zipline requires the same object for all readers."""
+        self._trading_calendar = calendar
 
     @property
     def first_trading_day(self):
